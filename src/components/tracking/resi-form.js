@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
 import Button from "@/components/ui/button";
@@ -13,6 +13,12 @@ export default function ResiForm({ defaultValue = "", compact = false }) {
   const [val, setVal] = useState(defaultValue);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
+
+  // Halaman yang ditinggalkan disembunyikan (Activity), bukan dibongkar: reset loading saat disembunyikan
+  // supaya tombol tidak berputar terus ketika pengguna menekan Back.
+  useLayoutEffect(() => {
+    return () => setLoading(false);
+  }, []);
 
   function submit(e) {
     e.preventDefault();

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { MapPin, PackageSearch, Calculator, Plus, ScanLine, Search, X } from "lucide-react";
 import Button from "@/components/ui/button";
@@ -28,6 +28,13 @@ export default function SearchCard() {
   const [errTarif, setErrTarif] = useState("");
   const [drop, setDrop] = useState("");
   const [loading, setLoading] = useState(false);
+
+  // Cache Components menyembunyikan halaman (Activity) saat pindah rute, bukan membongkarnya,
+  // sehingga loading=true ikut tersimpan dan tombol berputar terus ketika kembali (Back).
+  // Cleanup ini jalan saat halaman disembunyikan, jadi tombol kembali normal saat halaman tampil lagi.
+  useLayoutEffect(() => {
+    return () => setLoading(false);
+  }, []);
 
   function submitLacak(e) {
     e.preventDefault();
