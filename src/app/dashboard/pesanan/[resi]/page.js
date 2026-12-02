@@ -8,8 +8,7 @@ import { StatusBadge, BayarBadge } from "@/components/ui/badge";
 import Button from "@/components/ui/button";
 import EmptyState from "@/components/ui/empty-state";
 import { useToast } from "@/components/ui/toast";
-import Timeline from "@/components/tracking/timeline";
-import TrackMapLoader from "@/components/tracking/track-map-loader";
+import { LiveProvider, LivePeta, LiveRute, LiveRiwayat } from "@/components/tracking/live";
 import { CopyResi } from "@/components/tracking/resi-actions";
 import { useOrders } from "@/components/order-store";
 import { kotaById, LAYANAN } from "@/lib/tariff";
@@ -44,6 +43,7 @@ export default function DetailPesanan({ params }) {
   }
 
   return (
+    <LiveProvider key={o.resi} resi={o.resi}>
     <div className="mx-auto max-w-6xl space-y-6">
       <Link href="/dashboard/pesanan" className="inline-flex items-center gap-2 text-sm font-bold text-primary hover:text-accent">
         <ArrowLeft className="size-4" aria-hidden /> Pesanan saya
@@ -111,14 +111,16 @@ export default function DetailPesanan({ params }) {
           </Card>
           <Card className="p-5 sm:p-6">
             <h2 className="mb-4 flex items-center gap-2 text-lg font-black"><Package className="size-5 text-primary" aria-hidden />Peta Perjalanan</h2>
-            <TrackMapLoader asal={o.pengirim.kota} tujuan={o.penerima.kota} status={o.status} height={260} />
+            <LivePeta asal={o.pengirim.kota} tujuan={o.penerima.kota} status={o.status} height={300} />
+            <LiveRute />
           </Card>
         </div>
         <Card className="p-5 sm:p-6">
           <h2 className="mb-5 text-lg font-black">Riwayat Pengiriman</h2>
-          <Timeline events={o.timeline} status={o.status} />
+          <LiveRiwayat awal={o.timeline} status={o.status} />
         </Card>
       </div>
     </div>
+    </LiveProvider>
   );
 }

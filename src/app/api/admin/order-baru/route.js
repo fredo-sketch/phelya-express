@@ -1,9 +1,9 @@
 import { wajibMasuk, galat, sukses, dariDb, bacaJson } from "@/lib/api/guard";
+import { bacaAlamat, paramAlamat } from "@/lib/api/alamat";
 
 const HP_RE = /^(08|\+628)\d{8,11}$/;
 const hp = (v) => String(v ?? "").replace(/[\s-]/g, "");
 const teks = (v) => String(v ?? "").trim();
-const angka = (v) => (v == null || v === "" ? null : Number(v));
 
 /**
  * Tambah Order dari kantor (admin). Biaya TIDAK diterima dari browser: dihitung database (hitung_biaya),
@@ -30,8 +30,7 @@ export async function POST(request) {
   const d = {
     rNama: teks(b.rNama), rHp: hp(b.rHp), rKota: teks(b.rKota), rAlamat: teks(b.rAlamat), pKota: teks(b.pKota), pAlamat: teks(b.pAlamat),
     isi: teks(b.isi), berat: Number(b.berat), catatan: teks(b.catatan), layanan: teks(b.layanan),
-    packing: teks(b.packing) || "tidak", metode: teks(b.metode) || "antar_sendiri", bayar: teks(b.bayar) || "tunai",
-    jAlamat: teks(b.jemputAlamat), jLat: angka(b.jemputLat), jLng: angka(b.jemputLng),
+    packing: teks(b.packing) || "tidak", metode: teks(b.metode), bayar: teks(b.bayar) || "tunai",
   };
   if (pNama.length < 2 || d.rNama.length < 2) return galat("Nama pengirim dan penerima minimal 2 karakter.", 422);
   if (!HP_RE.test(pHp) || !HP_RE.test(d.rHp)) return galat("Nomor HP pengirim atau penerima tidak valid.", 422);
@@ -39,18 +38,18 @@ export async function POST(request) {
   if (d.isi.length < 2) return galat("Isi paket wajib diisi.", 422);
   if (!Number.isFinite(d.berat) || d.berat <= 0) return galat("Berat harus lebih dari 0 kg.", 422);
   if (d.catatan.length > 300) return galat("Catatan maksimal 300 karakter.", 422);
-  if (!["jemput", "antar_sendiri"].includes(d.metode)) return galat("Pilih cara paket sampai ke Phelya.", 422);
+  if (!["jemput", "antar_sendiri"].includes(d.metode)) return galat("Pilih Pickup atau Drop-off terlebih dahulu.", 422);
   if (!["tunai", "midtrans"].includes(d.bayar)) return galat("Pilih metode pembayaran.", 422);
-  if (d.metode === "jemput" && (d.jAlamat.length < 5 || !Number.isFinite(d.jLat) || !Number.isFinite(d.jLng))) return galat("Alamat dan titik jemput wajib diisi.", 422);
+  const al = bacaAlamat(b);
+  if (al.galat) return galat(al.galat, 422);
+  if (d.metode === "jemput" && (al.data.jLat == null || al.data.jLng == null)) return galat("Tandai titik jemput di peta.", 422);
 
   const { data, error } = await g.supabase.rpc("buat_order_admin", {
     p_tipe: tipe, p_member_id: tipe === "member" ? String(b.memberId) : null, p_umum_id: null,
     p_pengirim_nama: pNama, p_pengirim_hp: pHp, p_pengirim_kota: d.pKota, p_pengirim_alamat: d.pAlamat,
     p_penerima_nama: d.rNama, p_penerima_hp: d.rHp, p_penerima_kota: d.rKota, p_penerima_alamat: d.rAlamat,
     p_isi: d.isi, p_berat: d.berat, p_catatan: d.catatan || null, p_layanan: d.layanan,
-    p_packing: d.packing, p_metode: d.metode,
-    p_jemput_alamat: d.metode === "jemput" ? d.jAlamat : null, p_jemput_lat: d.metode === "jemput" ? d.jLat : null, p_jemput_lng: d.metode === "jemput" ? d.jLng : null,
-    p_bayar: d.bayar,
+    p_packing: d.packing, p_metode: d.metode, p_bayar: d.bayar, ...paramAlamat(al.data, d.metode),
   });
   if (error) return dariDb(error);
   return sukses({ resi: data.resi, total: data.total, bayar: data.bayar }, 201);

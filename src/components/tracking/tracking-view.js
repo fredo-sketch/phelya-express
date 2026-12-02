@@ -2,8 +2,7 @@ import { Package, Scale, Truck, CalendarClock, ShieldCheck, Camera } from "lucid
 import { Card } from "@/components/ui/card";
 import { StatusBadge } from "@/components/ui/badge";
 import Mascot from "@/components/ui/mascot";
-import Timeline from "@/components/tracking/timeline";
-import TrackMapLoader from "@/components/tracking/track-map-loader";
+import { LiveProvider, LivePeta, LiveRute, LiveRiwayat } from "@/components/tracking/live";
 import { CopyResi, NotifButton, ShareButton } from "@/components/tracking/resi-actions";
 import { kotaById, LAYANAN } from "@/lib/tariff";
 import { tanggal, tanggalJam } from "@/lib/format";
@@ -28,6 +27,7 @@ export default function TrackingView({ order }) {
   const selesai = order.status === "sampai";
 
   return (
+    <LiveProvider resi={order.resi} awal={order}>
     <div className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
       <div className="space-y-6">
         <Card className="p-5 sm:p-6">
@@ -69,15 +69,15 @@ export default function TrackingView({ order }) {
 
         <Card className="p-5 sm:p-6">
           <h2 className="mb-4 text-lg font-extrabold">Peta Perjalanan Paket</h2>
-          <TrackMapLoader asal={order.pengirim.kota} tujuan={order.penerima.kota} status={order.status} />
-          <p className="mt-3 text-xs text-muted">Posisi pada peta adalah simulasi berdasarkan status terakhir paket.</p>
+          <LivePeta asal={order.pengirim.kota} tujuan={order.penerima.kota} status={order.status} />
+          <LiveRute />
         </Card>
       </div>
 
       <div className="space-y-6">
         <Card className="p-5 sm:p-6">
           <h2 className="mb-5 text-lg font-extrabold">Riwayat Pengiriman</h2>
-          <Timeline events={order.timeline} status={order.status} />
+          <LiveRiwayat awal={order.timeline} status={order.status} />
         </Card>
 
         <Card className="p-5 sm:p-6">
@@ -119,5 +119,6 @@ export default function TrackingView({ order }) {
         )}
       </div>
     </div>
+    </LiveProvider>
   );
 }

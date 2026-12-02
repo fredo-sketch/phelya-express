@@ -2,11 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, Check, ImagePlus, MapPin, PackageCheck, Store, Truck, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ImagePlus, MapPin, PackageCheck, X } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import Button from "@/components/ui/button";
 import MapPickerLoader from "@/components/tracking/map-picker-loader";
+import AlamatLengkap, { validasiAlamat } from "@/components/ui/alamat-lengkap";
+import CaraKirim from "@/components/ui/cara-kirim";
+import { jarakHaversine, useHub } from "@/lib/use-hub";
 import { useToast } from "@/components/ui/toast";
 import { api, useOrders } from "@/components/order-store";
 import RincianBiaya from "@/components/ui/rincian-biaya";
@@ -14,8 +17,10 @@ import { KOTA, LAYANAN, kotaById } from "@/lib/tariff";
 import { useOngkir } from "@/lib/use-ongkir";
 import { cn, rupiah } from "@/lib/format";
 
-const LANGKAH = ["Pengirim", "Penerima", "Detail Barang", "Layanan & Biaya"];
+const LANGKAH = ["Cara Kirim", "Pengirim", "Penerima", "Detail Barang", "Layanan & Biaya"];
+const TERAKHIR = LANGKAH.length - 1;
 const HP_RE = /^(08|\+628)\d{8,11}$/;
+const PETA_ALAMAT = { jalan: "Alamat", kec: "Kec", kel: "Kel", kodepos: "Pos" };
 const MAKS_FOTO = 2 * 1024 * 1024;
 
 export default function BuatPesanan() {
@@ -28,11 +33,14 @@ export default function BuatPesanan() {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState({});
   const [f, setF] = useState({
-    pNama: me.nama, pHp: me.hp, pKota: "semarang", pAlamat: "", pPin: null,
-    rNama: "", rHp: "", rKota: "jakarta", rAlamat: "", rPin: null,
+    metode: "", // "jemput" (Pickup) atau "antar_sendiri" (Drop-off); sengaja kosong sampai dipilih
+    pNama: me.nama, pHp: me.hp, pKota: "semarang", pAlamat: "", pKec: "", pKel: "", pPos: "", pPin: null,
+    rNama: "", rHp: "", rKota: "jakarta", rAlamat: "", rKec: "", rKel: "", rPos: "", rPin: null,
     isi: "", berat: "1", catatan: "", layanan: "reguler",
-    packing: "tidak", metode: "antar_sendiri", jAlamat: "",
+    packing: "tidak",
   });
+  const { hubDari, jemputMinBerat: minBeratHub } = useHub();
+  const hubAsal = hubDari(f.pKota);
   const [packingList, setPackingList] = useState([]);
   const [aturan, setAturan] = useState(null);
   useEffect(() => {
@@ -51,38 +59,56 @@ export default function BuatPesanan() {
 
   // Ongkir dihitung server (fungsi database yang sama dengan saat pesanan dibuat)
   const beratKg = Number(f.berat);
-  const jemputBolehBerat = !aturan || beratKg >= aturan.jemputMinBerat;
-  // Bila berat turun di bawah minimum, pilihan jemput otomatis kembali ke antar sendiri
-  const jemput = f.metode === "jemput" && jemputBolehBerat;
+  const minBerat = aturan?.jemputMinBerat ?? minBeratHub;
+  const jemput = f.metode === "jemput";
+  const jarakPin = jemput && f.pPin && hubAsal ? jarakHaversine([hubAsal.lat, hubAsal.lng], f.pPin) : null;
+  const diLuarRadius = jarakPin != null && jarakPin > hubAsal.radiusKm;
+  // Layanan baru dihitung (dan ditampilkan) setelah cara kirim dipilih
   const { rincian: ongkir, semua: semuaOngkir } = useOngkir({
-    asal: f.pKota, tujuan: f.rKota, berat: f.berat, layanan: f.layanan, packing: f.packing, metode: jemput ? "jemput" : "antar_sendiri",
+    asal: f.pKota, tujuan: f.rKota, berat: f.berat, layanan: f.layanan, packing: f.packing, metode: f.metode || "antar_sendiri",
     jemputLat: jemput && f.pPin ? f.pPin[0] : null, jemputLng: jemput && f.pPin ? f.pPin[1] : null,
   });
+  const setAlamat = (awalan) => (patch) =>
+    setF((x) => {
+      const baru = { ...x };
+      for (const [k, v] of Object.entries(patch)) baru[awalan + PETA_ALAMAT[k]] = v;
+      return baru;
+    });
 
   function validasi(s) {
     const n = {};
     if (s === 0) {
-      if (f.pNama.trim().length < 3) n.pNama = "Nama pengirim minimal 3 karakter.";
-      if (!HP_RE.test(f.pHp.replace(/[\s-]/g, ""))) n.pHp = "Nomor HP tidak valid.";
-      if (f.pAlamat.trim().length < 10) n.pAlamat = "Alamat lengkap minimal 10 karakter.";
+      if (!f.metode) n.metode = "Pilih Pickup atau Drop-off terlebih dahulu.";
     }
     if (s === 1) {
-      if (f.rNama.trim().length < 3) n.rNama = "Nama penerima minimal 3 karakter.";
-      if (!HP_RE.test(f.rHp.replace(/[\s-]/g, ""))) n.rHp = "Nomor HP tidak valid.";
-      if (f.rAlamat.trim().length < 10) n.rAlamat = "Alamat lengkap minimal 10 karakter.";
-      if (f.rKota === f.pKota) n.rKota = "Kota tujuan tidak boleh sama dengan kota asal.";
+      if (f.pNama.trim().length < 3) n.pNama = "Nama pengirim minimal 3 karakter.";
+      if (!HP_RE.test(f.pHp.replace(/[\s-]/g, ""))) n.pHp = "Nomor HP tidak valid.";
+      const a = validasiAlamat({ jalan: f.pAlamat, kec: f.pKec, kel: f.pKel, kodepos: f.pPos });
+      if (a.kec) n.pKec = a.kec;
+      if (a.kel) n.pKel = a.kel;
+      if (a.jalan) n.pAlamat = a.jalan;
+      if (jemput) {
+        if (!f.pPin) n.pPin = "Tandai titik jemput di peta (wajib untuk Pickup).";
+        else if (diLuarRadius) n.pPin = `Titik berjarak ${jarakPin.toFixed(1)} km dari ${hubAsal.nama}, melebihi batas ${hubAsal.radiusKm} km. Geser pin atau pilih Drop-off.`;
+      }
     }
     if (s === 2) {
+      if (f.rNama.trim().length < 3) n.rNama = "Nama penerima minimal 3 karakter.";
+      if (!HP_RE.test(f.rHp.replace(/[\s-]/g, ""))) n.rHp = "Nomor HP tidak valid.";
+      const a = validasiAlamat({ jalan: f.rAlamat, kec: f.rKec, kel: f.rKel, kodepos: f.rPos });
+      if (a.kec) n.rKec = a.kec;
+      if (a.kel) n.rKel = a.kel;
+      if (a.jalan) n.rAlamat = a.jalan;
+      if (f.rKota === f.pKota) n.rKota = "Kota tujuan tidak boleh sama dengan kota asal.";
+    }
+    if (s === 3) {
       if (f.isi.trim().length < 3) n.isi = "Isi paket wajib diisi.";
       const kg = Number(f.berat);
       if (!kg || kg <= 0) n.berat = "Berat harus lebih dari 0 kg.";
       else if (kg > 100) n.berat = "Berat maksimal 100 kg.";
+      else if (jemput && kg < minBerat) n.berat = `Pickup minimal ${minBerat} kg. Ganti ke Drop-off untuk paket yang lebih ringan.`;
     }
-    if (s === 3) {
-      if (jemput) {
-        if (f.jAlamat.trim().length < 10) n.jAlamat = "Alamat jemput minimal 10 karakter.";
-        if (!f.pPin) n.pPin = "Tandai titik jemput di peta.";
-      }
+    if (s === 4) {
       if (!ongkir.ok) n.layanan = ongkir.error || "Tunggu perhitungan biaya selesai.";
     }
     return n;
@@ -120,16 +146,24 @@ export default function BuatPesanan() {
 
   async function kirim() {
     if (loading) return;
-    const n = validasi(3);
-    setErr(n);
-    if (Object.keys(n).length) return;
+    for (let i = 0; i <= TERAKHIR; i++) {
+      const n = validasi(i);
+      if (Object.keys(n).length) {
+        setErr(n);
+        setStep(i);
+        return;
+      }
+    }
     setLoading(true);
     const h = await tambahOrder({
       pNama: f.pNama, pHp: f.pHp, pKota: f.pKota, pAlamat: f.pAlamat,
       rNama: f.rNama, rHp: f.rHp, rKota: f.rKota, rAlamat: f.rAlamat,
       isi: f.isi, berat: Number(f.berat), catatan: f.catatan, layanan: f.layanan,
-      packing: f.packing, metode: jemput ? "jemput" : "antar_sendiri",
-      jemputAlamat: jemput ? f.jAlamat : undefined, jemputLat: jemput ? f.pPin?.[0] : undefined, jemputLng: jemput ? f.pPin?.[1] : undefined,
+      packing: f.packing, metode: f.metode,
+      pKecamatan: f.pKec, pKelurahan: f.pKel, pKodepos: f.pPos,
+      rKecamatan: f.rKec, rKelurahan: f.rKel, rKodepos: f.rPos,
+      jemputLat: jemput ? f.pPin?.[0] : undefined, jemputLng: jemput ? f.pPin?.[1] : undefined,
+      penerimaLat: f.rPin?.[0], penerimaLng: f.rPin?.[1],
     });
     setLoading(false);
     if (!h.ok) {
@@ -146,10 +180,10 @@ export default function BuatPesanan() {
     <div className="mx-auto max-w-5xl space-y-6">
       <div>
         <h1 className="text-3xl font-black">Buat Pesanan</h1>
-        <p className="text-muted">Isi data pengiriman dalam 4 langkah singkat.</p>
+        <p className="text-muted">Pilih cara kirim dulu, lalu isi data pengiriman dalam 5 langkah singkat.</p>
       </div>
 
-      <ol className="grid grid-cols-4 gap-2" aria-label="Langkah pembuatan pesanan">
+      <ol className="grid grid-cols-5 gap-2" aria-label="Langkah pembuatan pesanan">
         {LANGKAH.map((l, i) => (
           <li key={l} aria-current={i === step ? "step" : undefined} className="flex flex-col items-center gap-2 text-center">
             <span className={cn("flex size-9 items-center justify-center rounded-full text-sm font-extrabold transition", i < step ? "bg-primary text-white dark:text-[#1c1310]" : i === step ? "bg-accent text-white" : "bg-soft text-muted")}>
@@ -164,25 +198,71 @@ export default function BuatPesanan() {
         <Card className="p-5 sm:p-7">
           {step === 0 && (
             <div className="space-y-4">
-              <h2 className="text-xl font-black">Data Pengirim</h2>
-              <Field label="Nama pengirim" required error={err.pNama}>{(p) => <Input {...p} value={f.pNama} invalid={!!err.pNama} onChange={set("pNama")} />}</Field>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Nomor HP" required error={err.pHp}>{(p) => <Input {...p} type="tel" inputMode="tel" value={f.pHp} invalid={!!err.pHp} onChange={set("pHp")} />}</Field>
-                <Field label="Kota asal" required>{(p) => <Select {...p} value={f.pKota} onChange={(e) => setF((x) => ({ ...x, pKota: e.target.value, pPin: null }))}>{kotaOpsi}</Select>}</Field>
+              <div>
+                <h2 className="text-xl font-black">Bagaimana paketmu sampai ke Phelya?</h2>
+                <p className="text-sm text-muted">Pilih salah satu. Pilihan layanan dan biaya baru muncul di langkah terakhir.</p>
               </div>
-              <Field label="Alamat lengkap pengirim" required error={err.pAlamat}>{(p) => <Textarea {...p} value={f.pAlamat} invalid={!!err.pAlamat} onChange={set("pAlamat")} placeholder="Jalan, nomor, kelurahan, kecamatan" />}</Field>
+              <Field label="Kota asal paket" required hint="Menentukan gudang yang melayani pengirimanmu.">
+                {(p) => <Select {...p} value={f.pKota} onChange={(e) => setF((x) => ({ ...x, pKota: e.target.value, pKec: "", pKel: "", pPos: "", pPin: null }))}>{kotaOpsi}</Select>}
+              </Field>
+              <CaraKirim metode={f.metode} onPilih={(m) => { setErr({}); setF((x) => ({ ...x, metode: m })); }} hub={hubAsal} aturan={aturan} />
+              {err.metode && <p role="alert" className="text-sm font-semibold text-danger">{err.metode}</p>}
+              <div className="rounded-2xl bg-surface2 p-4 text-sm text-muted">
+                <p className="font-bold text-fg">Tiga tahap perjalanan paket</p>
+                <ol className="mt-1 list-decimal space-y-0.5 pl-5">
+                  <li><b>First mile:</b> dari kamu ke gudang asal (dijemput kurir atau diantar sendiri).</li>
+                  <li><b>Mid mile:</b> antar gudang, bisa singgah di beberapa kota.</li>
+                  <li><b>Last mile:</b> dari gudang tujuan ke alamat penerima.</li>
+                </ol>
+              </div>
             </div>
           )}
 
           {step === 1 && (
             <div className="space-y-4">
+              <h2 className="text-xl font-black">Data Pengirim</h2>
+              <Field label="Nama pengirim" required error={err.pNama}>{(p) => <Input {...p} value={f.pNama} invalid={!!err.pNama} onChange={set("pNama")} />}</Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Nomor HP" required error={err.pHp}>{(p) => <Input {...p} type="tel" inputMode="tel" value={f.pHp} invalid={!!err.pHp} onChange={set("pHp")} />}</Field>
+                <Field label="Kota asal" hint="Ubah di langkah Cara Kirim.">{(p) => <Input {...p} readOnly value={kotaById(f.pKota)?.nama ?? ""} />}</Field>
+              </div>
+              <AlamatLengkap kota={f.pKota} kec={f.pKec} kel={f.pKel} kodepos={f.pPos} jalan={f.pAlamat} onChange={setAlamat("p")} err={{ kec: err.pKec, kel: err.pKel, jalan: err.pAlamat }} labelJalan="Alamat pengirim (jalan)" />
+              {jemput ? (
+                <div className="space-y-2 rounded-2xl border border-line bg-surface2 p-4">
+                  <p className="flex items-center gap-2 text-sm font-bold"><MapPin className="size-4 text-accent" aria-hidden />Tandai titik jemput di peta <span className="text-danger">*</span></p>
+                  <MapPickerLoader kotaId={f.pKota} value={f.pPin} hub={hubAsal} onChange={(v) => { setErr((x) => ({ ...x, pPin: undefined })); setF((x) => ({ ...x, pPin: v })); }} />
+                  <p className={cn("text-xs", err.pPin || diLuarRadius ? "font-semibold text-danger" : "text-muted")} role={err.pPin ? "alert" : undefined}>
+                    {err.pPin ??
+                      (diLuarRadius
+                        ? `Titik berjarak ${jarakPin.toFixed(1)} km dari ${hubAsal.nama}, melebihi batas ${hubAsal.radiusKm} km. Paket ini harus di-drop off ke gudang.`
+                        : f.pPin
+                          ? `Titik dipilih, ${jarakPin != null ? `${jarakPin.toFixed(1)} km dari ${hubAsal.nama}` : "menghitung jarak..."}.`
+                          : `Klik peta untuk menaruh pin di dalam lingkaran (radius ${hubAsal?.radiusKm ?? "..."} km dari gudang).`)}
+                  </p>
+                  {diLuarRadius && (
+                    <Button size="sm" variant="secondary" onClick={() => { setErr({}); setF((x) => ({ ...x, metode: "antar_sendiri", pPin: null })); }}>Ganti ke Drop-off</Button>
+                  )}
+                </div>
+              ) : (
+                hubAsal && (
+                  <div className="flex items-start gap-3 rounded-2xl border border-line bg-surface2 p-4 text-sm">
+                    <MapPin className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden />
+                    <p><b>Drop-off di {hubAsal.nama}</b><br /><span className="text-muted">{hubAsal.alamat}</span></p>
+                  </div>
+                )
+              )}
+            </div>
+          )}
+
+          {step === 2 && (
+            <div className="space-y-4">
               <h2 className="text-xl font-black">Data Penerima</h2>
               <Field label="Nama penerima" required error={err.rNama}>{(p) => <Input {...p} value={f.rNama} invalid={!!err.rNama} onChange={set("rNama")} />}</Field>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Nomor HP" required error={err.rHp}>{(p) => <Input {...p} type="tel" inputMode="tel" value={f.rHp} invalid={!!err.rHp} onChange={set("rHp")} />}</Field>
-                <Field label="Kota tujuan" required error={err.rKota}>{(p) => <Select {...p} value={f.rKota} invalid={!!err.rKota} onChange={(e) => setF((x) => ({ ...x, rKota: e.target.value, rPin: null }))}>{kotaOpsi}</Select>}</Field>
+                <Field label="Kota tujuan" required error={err.rKota}>{(p) => <Select {...p} value={f.rKota} invalid={!!err.rKota} onChange={(e) => setF((x) => ({ ...x, rKota: e.target.value, rKec: "", rKel: "", rPos: "", rPin: null }))}>{kotaOpsi}</Select>}</Field>
               </div>
-              <Field label="Alamat lengkap tujuan" required error={err.rAlamat}>{(p) => <Textarea {...p} value={f.rAlamat} invalid={!!err.rAlamat} onChange={set("rAlamat")} placeholder="Jalan, nomor, kelurahan, kecamatan" />}</Field>
+              <AlamatLengkap kota={f.rKota} kec={f.rKec} kel={f.rKel} kodepos={f.rPos} jalan={f.rAlamat} onChange={setAlamat("r")} err={{ kec: err.rKec, kel: err.rKel, jalan: err.rAlamat }} labelJalan="Alamat tujuan (jalan)" />
               <div>
                 <p className="mb-2 flex items-center gap-2 text-sm font-bold"><MapPin className="size-4 text-accent" aria-hidden />Tandai titik tujuan di peta (opsional)</p>
                 <MapPickerLoader kotaId={f.rKota} value={f.rPin} onChange={(v) => setF((x) => ({ ...x, rPin: v }))} />
@@ -190,11 +270,17 @@ export default function BuatPesanan() {
             </div>
           )}
 
-          {step === 2 && (
+          {step === 3 && (
             <div className="space-y-4">
               <h2 className="text-xl font-black">Detail Barang</h2>
               <Field label="Isi paket" required error={err.isi}>{(p) => <Input {...p} value={f.isi} invalid={!!err.isi} onChange={set("isi")} placeholder="Contoh: Pakaian batik" />}</Field>
               <Field label="Berat (kg)" required error={err.berat} hint="Dibulatkan ke atas per kilogram.">{(p) => <Input {...p} type="number" min="0.1" step="0.1" inputMode="decimal" value={f.berat} invalid={!!err.berat} onChange={set("berat")} />}</Field>
+                            {jemput && Number(f.berat) > 0 && Number(f.berat) < minBerat && (
+                <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm">
+                  <span>Pickup minimal <b>{minBerat} kg</b>. Paket yang lebih ringan harus di-drop off ke gudang.</span>
+                  <Button size="sm" variant="secondary" onClick={() => setF((x) => ({ ...x, metode: "antar_sendiri", pPin: null }))}>Ganti ke Drop-off</Button>
+                </div>
+              )}
               <Field label="Catatan untuk kurir">{(p) => <Textarea {...p} value={f.catatan} onChange={set("catatan")} placeholder="Opsional, mis. barang mudah pecah" />}</Field>
               <Field label="Foto barang (JPG/PNG/WebP, maks. 2 MB)" error={err.foto}>
                 {(p) => (
@@ -218,7 +304,7 @@ export default function BuatPesanan() {
             </div>
           )}
 
-          {step === 3 && (
+          {step === 4 && (
             <div className="space-y-4">
               <h2 className="text-xl font-black">Pilih Layanan</h2>
               <div className="space-y-3" role="radiogroup" aria-label="Layanan pengiriman">
@@ -255,51 +341,13 @@ export default function BuatPesanan() {
                 </div>
               </div>
 
-              <div>
-                <h3 className="mb-2 text-base font-black">Cara paket sampai ke Phelya</h3>
-                <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Cara serah paket">
-                  <label className={cn("flex cursor-pointer items-start gap-3 rounded-2xl border-2 p-3.5 transition", !jemput ? "border-accent bg-accent-soft/40" : "border-line hover:border-primary")}>
-                    <input type="radio" name="metode" value="antar_sendiri" checked={!jemput} onChange={set("metode")} className="mt-1 size-5 accent-[var(--accent)]" />
-                    <span className="flex-1">
-                      <span className="flex items-center gap-2 font-extrabold"><Store className="size-4" aria-hidden />Antar sendiri ke kantor</span>
-                      <span className="block text-xs text-muted">{aturan ? `${aturan.kantorNama}, ${aturan.kantorAlamat}. ` : ""}Gratis.</span>
-                    </span>
-                  </label>
-                  <label className={cn("flex items-start gap-3 rounded-2xl border-2 p-3.5 transition", jemput ? "border-accent bg-accent-soft/40" : "border-line", jemputBolehBerat ? "cursor-pointer hover:border-primary" : "cursor-not-allowed opacity-60")}>
-                    <input type="radio" name="metode" value="jemput" checked={jemput} disabled={!jemputBolehBerat} onChange={set("metode")} className="mt-1 size-5 accent-[var(--accent)]" />
-                    <span className="flex-1">
-                      <span className="flex items-center gap-2 font-extrabold"><Truck className="size-4" aria-hidden />Dijemput kurir</span>
-                      <span className="block text-xs text-muted">
-                        {aturan
-                          ? jemputBolehBerat
-                            ? `Maks. ${aturan.jemputMaksKm} km dari kantor. ${rupiah(aturan.jemputBiayaDasar)} + ${rupiah(aturan.jemputBiayaPerKm)}/km.`
-                            : `Penjemputan minimal ${aturan.jemputMinBerat} kg.`
-                          : "Memuat aturan jemput..."}
-                      </span>
-                    </span>
-                  </label>
-                </div>
-
-                {jemput && (
-                  <div className="mt-4 space-y-4 rounded-2xl border border-line bg-surface2 p-4">
-                    <Field label="Alamat jemput" required error={err.jAlamat}>{(p) => <Textarea {...p} value={f.jAlamat} invalid={!!err.jAlamat} onChange={set("jAlamat")} placeholder="Jalan, nomor, kelurahan, kecamatan" />}</Field>
-                    <div>
-                      <p className="mb-2 flex items-center gap-2 text-sm font-bold"><MapPin className="size-4 text-accent" aria-hidden />Tandai titik jemput di peta <span className="text-danger">*</span></p>
-                      <MapPickerLoader kotaId={f.pKota} value={f.pPin} onChange={(v) => setF((x) => ({ ...x, pPin: v }))} />
-                      <p className={cn("mt-2 text-xs", err.pPin ? "font-semibold text-danger" : "text-muted")} role={err.pPin ? "alert" : undefined}>
-                        {err.pPin ?? (f.pPin ? `Titik dipilih: ${f.pPin[0].toFixed(4)}, ${f.pPin[1].toFixed(4)}` : "Klik peta untuk menaruh pin. Biaya jemput dihitung dari jarak ke kantor.")}
-                      </p>
-                    </div>
-                  </div>
-                )}
-              </div>
               {err.layanan && <p role="alert" className="text-sm font-semibold text-danger">{err.layanan}</p>}
             </div>
           )}
 
           <div className="mt-8 flex items-center justify-between gap-3 border-t border-line pt-5">
             <Button variant="ghost" icon={ArrowLeft} onClick={() => { setErr({}); setStep((s) => s - 1); }} disabled={step === 0 || loading}>Kembali</Button>
-            {step < 3 ? (
+            {step < TERAKHIR ? (
               <Button iconRight={ArrowRight} onClick={lanjut}>Lanjut</Button>
             ) : (
               <Button icon={PackageCheck} loading={loading} onClick={kirim} disabled={!ongkir.ok}>{loading ? "Membuat pesanan..." : "Buat Pesanan"}</Button>
@@ -313,9 +361,9 @@ export default function BuatPesanan() {
             <dl className="mt-4 space-y-3 text-sm">
               <div className="flex justify-between"><dt className="text-muted">Rute</dt><dd className="font-bold">{kotaById(f.pKota)?.nama} → {kotaById(f.rKota)?.nama}</dd></div>
               <div className="flex justify-between"><dt className="text-muted">Berat</dt><dd className="font-bold">{f.berat || 0} kg</dd></div>
-              <div className="flex justify-between"><dt className="text-muted">Layanan</dt><dd className="font-bold">{LAYANAN[f.layanan].nama}</dd></div>
-              <div className="flex justify-between"><dt className="text-muted">Cara serah</dt><dd className="font-bold">{jemput ? "Dijemput kurir" : "Antar sendiri"}</dd></div>
-              {ongkir.ok && (
+              <div className="flex justify-between"><dt className="text-muted">Layanan</dt><dd className="font-bold">{step === TERAKHIR ? LAYANAN[f.layanan].nama : "Dipilih di akhir"}</dd></div>
+              <div className="flex justify-between"><dt className="text-muted">Cara kirim</dt><dd className="font-bold">{!f.metode ? "Belum dipilih" : jemput ? "Pickup" : "Drop-off"}</dd></div>
+              {step === TERAKHIR && ongkir.ok && (
                 <>
                   <div className="flex justify-between"><dt className="text-muted">Zona</dt><dd className="font-bold">{ongkir.zona.nama.split("·")[0].trim()}</dd></div>
                   <div className="flex justify-between"><dt className="text-muted">Estimasi</dt><dd className="font-bold">{ongkir.estimasi}</dd></div>
@@ -323,13 +371,13 @@ export default function BuatPesanan() {
               )}
             </dl>
             <div className="mt-5 border-t border-line pt-4">
-              {ongkir.ok ? (
+              {step === TERAKHIR && ongkir.ok ? (
                 <RincianBiaya ongkir={ongkir.ongkir} packing={ongkir.packing} packingNama={packingList.find((x) => x.id === f.packing)?.nama} tampilJemput={jemput} jemput={ongkir.jemput.biaya} jemputKm={ongkir.jemput.jarakKm} diskon={ongkir.diskon} total={ongkir.total} />
               ) : (
                 <>
                   <p className="text-sm text-muted">Total biaya</p>
                   <p className="text-3xl font-black text-primary">—</p>
-                  {ongkir.error && <p className="mt-1 text-xs text-danger">{ongkir.error}</p>}
+                  {step < TERAKHIR ? <p className="mt-1 text-xs text-muted">Biaya muncul setelah kamu memilih layanan di langkah terakhir.</p> : ongkir.error && <p className="mt-1 text-xs text-danger">{ongkir.error}</p>}
                 </>
               )}
               <p className="mt-3 text-xs text-muted">Perkiraan biaya. Total resmi dihitung ulang oleh server saat pesanan dibuat.</p>
