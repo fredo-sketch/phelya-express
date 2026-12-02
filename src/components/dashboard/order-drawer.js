@@ -5,8 +5,7 @@ import { X, Printer, Wallet } from "lucide-react";
 import Button from "@/components/ui/button";
 import { StatusBadge, BayarBadge } from "@/components/ui/badge";
 import { Field, Select } from "@/components/ui/field";
-import Timeline from "@/components/tracking/timeline";
-import TrackMapLoader from "@/components/tracking/track-map-loader";
+import { LiveProvider, LivePeta, LiveRute, LiveRiwayat, KontrolSimulasi } from "@/components/tracking/live";
 import { useToast } from "@/components/ui/toast";
 import { useOrders } from "@/components/order-store";
 import { LAYANAN, kotaById } from "@/lib/tariff";
@@ -76,6 +75,7 @@ export default function OrderDrawer({ resi, onClose }) {
   }
 
   return (
+    <LiveProvider key={o.resi} resi={o.resi}>
     <div className="fixed inset-0 z-[95]" role="dialog" aria-modal="true" aria-label={`Rincian ${o.resi}`}>
       <button className="absolute inset-0 bg-black/50" aria-label="Tutup rincian" onClick={onClose} />
       <aside className="absolute inset-y-0 right-0 flex w-full max-w-md flex-col bg-surface shadow-2xl">
@@ -112,7 +112,9 @@ export default function OrderDrawer({ resi, onClose }) {
             {o.status === "dibatalkan" && <Button size="sm" variant="ghost" className="text-danger" onClick={() => setHapus(true)}>Hapus Pesanan</Button>}
           </div>
 
-          <TrackMapLoader asal={o.pengirim.kota} tujuan={o.penerima.kota} status={o.status} height={190} />
+          <LivePeta asal={o.pengirim.kota} tujuan={o.penerima.kota} status={o.status} height={240} />
+          <LiveRute />
+          <KontrolSimulasi resi={o.resi} />
 
           {o.bayar === "menunggu" && o.status !== "dibatalkan" && (
             <div className="rounded-2xl border border-line bg-surface2 p-4">
@@ -147,7 +149,7 @@ export default function OrderDrawer({ resi, onClose }) {
 
           <div>
             <h3 className="mb-4 text-sm font-extrabold uppercase tracking-wider text-muted">Kronologi Logistik</h3>
-            <Timeline events={o.timeline} status={o.status} />
+            <LiveRiwayat awal={o.timeline} status={o.status} />
           </div>
         </div>
 
@@ -168,5 +170,6 @@ export default function OrderDrawer({ resi, onClose }) {
         </Modal>
       )}
     </div>
+    </LiveProvider>
   );
 }

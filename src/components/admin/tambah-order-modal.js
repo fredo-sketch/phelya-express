@@ -1,11 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, MapPin, Search, Store, Truck, UserRound, Users } from "lucide-react";
+import { Check, MapPin, Search, UserRound, Users } from "lucide-react";
 import Modal from "@/components/admin/modal";
 import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import Button from "@/components/ui/button";
 import MapPickerLoader from "@/components/tracking/map-picker-loader";
+import AlamatLengkap, { validasiAlamat } from "@/components/ui/alamat-lengkap";
+import CaraKirim from "@/components/ui/cara-kirim";
+import { jarakHaversine, useHub } from "@/lib/use-hub";
 import RincianBiaya from "@/components/ui/rincian-biaya";
 import TombolBayar from "@/components/ui/tombol-bayar";
 import { useToast } from "@/components/ui/toast";
@@ -18,11 +21,12 @@ const HP_RE = /^(08|\+628)\d{8,11}$/;
 const bersih = (v) => String(v ?? "").replace(/[\s-]/g, "");
 const AWAL = {
   tipe: "umum", member: null,
-  pNama: "", pHp: "", pKota: "semarang", pAlamat: "",
-  rNama: "", rHp: "", rKota: "jakarta", rAlamat: "",
+  pNama: "", pHp: "", pKota: "semarang", pAlamat: "", pKec: "", pKel: "", pPos: "",
+  rNama: "", rHp: "", rKota: "jakarta", rAlamat: "", rKec: "", rKel: "", rPos: "", rPin: null,
   isi: "", berat: "1", catatan: "", layanan: "reguler", packing: "tidak",
-  metode: "antar_sendiri", jAlamat: "", pin: null, bayar: "tunai",
+  metode: "", pin: null, bayar: "tunai",
 };
+const PETA_ALAMAT = { jalan: "Alamat", kec: "Kec", kel: "Kel", kodepos: "Pos" };
 
 /** Pop-up "Tambah Order": admin menginput pesanan pelanggan yang datang langsung ke kantor. */
 export default function TambahOrderModal({ onClose }) {
@@ -66,13 +70,22 @@ export default function TambahOrderModal({ onClose }) {
     };
   }, [q, adalahMember, f.member]);
 
+  const { hubDari, jemputMinBerat: minBeratHub } = useHub();
+  const hubAsal = hubDari(f.pKota);
+  const setAlamat = (awalan) => (patch) =>
+    setF((x) => {
+      const baru = { ...x };
+      for (const [k, v] of Object.entries(patch)) baru[awalan + PETA_ALAMAT[k]] = v;
+      return baru;
+    });
   const kg = Number(f.berat);
-  const jemputBolehBerat = !aturan || kg >= aturan.jemputMinBerat;
-  const jemputTersedia = adalahMember && jemputBolehBerat;
-  const jemput = f.metode === "jemput" && jemputTersedia;
+  const minBerat = aturan?.jemputMinBerat ?? minBeratHub;
+  const jemput = f.metode === "jemput";
+  const jarakPin = jemput && f.pin && hubAsal ? jarakHaversine([hubAsal.lat, hubAsal.lng], f.pin) : null;
+  const diLuarRadius = jarakPin != null && jarakPin > hubAsal.radiusKm;
   const { rincian, semua } = useOngkir({
     asal: f.pKota, tujuan: f.rKota, berat: f.berat, layanan: f.layanan, packing: f.packing,
-    metode: jemput ? "jemput" : "antar_sendiri", jemputLat: jemput && f.pin ? f.pin[0] : null, jemputLng: jemput && f.pin ? f.pin[1] : null,
+    metode: f.metode || "antar_sendiri", jemputLat: jemput && f.pin ? f.pin[0] : null, jemputLng: jemput && f.pin ? f.pin[1] : null,
     member: adalahMember,
   });
 
@@ -83,25 +96,34 @@ export default function TambahOrderModal({ onClose }) {
     setErr({});
   }
   function pilihMember(m) {
-    setF((x) => ({ ...x, member: m, pNama: m.nama, pHp: m.hp, pKota: m.kota ?? x.pKota, pin: null }));
+    setF((x) => ({ ...x, member: m, pNama: m.nama, pHp: m.hp, pKota: m.kota ?? x.pKota, pKec: "", pKel: "", pPos: "", pin: null }));
     setQ("");
   }
 
   function validasi() {
     const n = {};
+    if (!f.metode) n.metode = "Pilih Pickup atau Drop-off terlebih dahulu.";
     if (adalahMember && !f.member) n.member = "Pilih pelanggan membership terlebih dahulu.";
     if (f.pNama.trim().length < 2) n.pNama = "Nama minimal 2 karakter.";
     if (!HP_RE.test(bersih(f.pHp))) n.pHp = "Nomor HP tidak valid.";
-    if (f.pAlamat.trim().length < 5) n.pAlamat = "Alamat minimal 5 karakter.";
+    const ap = validasiAlamat({ jalan: f.pAlamat, kec: f.pKec, kel: f.pKel, kodepos: f.pPos });
+    if (ap.kec) n.pKec = ap.kec;
+    if (ap.kel) n.pKel = ap.kel;
+    if (ap.jalan) n.pAlamat = ap.jalan;
     if (f.rNama.trim().length < 2) n.rNama = "Nama penerima minimal 2 karakter.";
     if (!HP_RE.test(bersih(f.rHp))) n.rHp = "Nomor HP tidak valid.";
-    if (f.rAlamat.trim().length < 5) n.rAlamat = "Alamat tujuan minimal 5 karakter.";
+    const ar = validasiAlamat({ jalan: f.rAlamat, kec: f.rKec, kel: f.rKel, kodepos: f.rPos });
+    if (ar.kec) n.rKec = ar.kec;
+    if (ar.kel) n.rKel = ar.kel;
+    if (ar.jalan) n.rAlamat = ar.jalan;
     if (f.rKota === f.pKota) n.rKota = "Kota tujuan tidak boleh sama dengan kota asal.";
     if (f.isi.trim().length < 2) n.isi = "Isi paket wajib diisi.";
     if (!(kg > 0 && kg <= 100)) n.berat = "Berat harus antara 0 dan 100 kg.";
     if (jemput) {
-      if (f.jAlamat.trim().length < 5) n.jAlamat = "Alamat jemput minimal 5 karakter.";
-      if (!f.pin) n.pin = "Tandai titik jemput di peta.";
+      if (!adalahMember) n.metode = "Pickup khusus pelanggan membership. Pilih Drop-off.";
+      else if (kg > 0 && kg < minBerat) n.berat = `Pickup minimal ${minBerat} kg.`;
+      if (!f.pin) n.pin = "Tandai titik jemput di peta (wajib untuk Pickup).";
+      else if (diLuarRadius) n.pin = `Titik berjarak ${jarakPin.toFixed(1)} km dari ${hubAsal.nama}, melebihi batas ${hubAsal.radiusKm} km.`;
     }
     if (!rincian.ok && !n.berat) n.biaya = rincian.error || "Tunggu perhitungan biaya selesai.";
     return n;
@@ -119,8 +141,11 @@ export default function TambahOrderModal({ onClose }) {
       pNama: f.pNama, pHp: f.pHp, pKota: f.pKota, pAlamat: f.pAlamat,
       rNama: f.rNama, rHp: f.rHp, rKota: f.rKota, rAlamat: f.rAlamat,
       isi: f.isi, berat: kg, catatan: f.catatan, layanan: f.layanan, packing: f.packing,
-      metode: jemput ? "jemput" : "antar_sendiri",
-      jemputAlamat: jemput ? f.jAlamat : undefined, jemputLat: jemput ? f.pin?.[0] : undefined, jemputLng: jemput ? f.pin?.[1] : undefined,
+      metode: f.metode,
+      pKecamatan: f.pKec, pKelurahan: f.pKel, pKodepos: f.pPos,
+      rKecamatan: f.rKec, rKelurahan: f.rKel, rKodepos: f.rPos,
+      jemputLat: jemput ? f.pin?.[0] : undefined, jemputLng: jemput ? f.pin?.[1] : undefined,
+      penerimaLat: f.rPin?.[0], penerimaLng: f.rPin?.[1],
       bayar: f.bayar,
     });
     setBusy(false);
@@ -167,6 +192,15 @@ export default function TambahOrderModal({ onClose }) {
         </fieldset>
 
         <section className="space-y-4">
+          <h3 className="text-base font-black">Cara kirim</h3>
+          <Field label="Kota asal paket" required hint="Menentukan gudang yang melayani.">
+            {(p) => <Select {...p} value={f.pKota} onChange={(e) => setF((x) => ({ ...x, pKota: e.target.value, pKec: "", pKel: "", pPos: "", pin: null }))}>{kotaOpsi}</Select>}
+          </Field>
+          <CaraKirim metode={f.metode} onPilih={(m) => setF((x) => ({ ...x, metode: m, pin: m === "jemput" ? x.pin : null }))} hub={hubAsal} aturan={aturan} pickupBoleh={adalahMember} alasanPickup="Pickup khusus pelanggan membership." />
+          {err.metode && <p role="alert" className="text-sm font-semibold text-danger">{err.metode}</p>}
+        </section>
+
+        <section className="space-y-4">
           <h3 className="text-base font-black">Data pengirim</h3>
           {adalahMember && !f.member && (
             <div>
@@ -192,7 +226,7 @@ export default function TambahOrderModal({ onClose }) {
           {adalahMember && f.member && (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface2 px-4 py-3 text-sm">
               <span><b>{f.member.nama}</b> <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-bold text-accent-deep">{f.member.tier}</span><span className="block text-xs text-muted">{f.member.email}</span></span>
-              <Button size="sm" variant="secondary" onClick={() => setF((x) => ({ ...x, member: null, pNama: "", pHp: "", pin: null, metode: "antar_sendiri" }))}>Ganti</Button>
+              <Button size="sm" variant="secondary" onClick={() => setF((x) => ({ ...x, member: null, pNama: "", pHp: "", pin: null, metode: x.metode === "jemput" ? "" : x.metode }))}>Ganti</Button>
             </div>
           )}
           {(!adalahMember || f.member) && (
@@ -200,9 +234,18 @@ export default function TambahOrderModal({ onClose }) {
               {!adalahMember && <Field label="Nama pengirim" required error={err.pNama}>{(p) => <Input {...p} value={f.pNama} invalid={!!err.pNama} onChange={set("pNama")} />}</Field>}
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Nomor HP" required error={err.pHp}>{(p) => <Input {...p} type="tel" inputMode="tel" value={f.pHp} invalid={!!err.pHp} onChange={set("pHp")} />}</Field>
-                <Field label="Kota asal" required>{(p) => <Select {...p} value={f.pKota} onChange={(e) => setF((x) => ({ ...x, pKota: e.target.value, pin: null }))}>{kotaOpsi}</Select>}</Field>
+                <Field label="Kota asal" hint="Diatur di bagian Cara kirim.">{(p) => <Input {...p} readOnly value={kotaById(f.pKota)?.nama ?? ""} />}</Field>
               </div>
-              <Field label="Alamat lengkap pengirim" required error={err.pAlamat}>{(p) => <Textarea {...p} value={f.pAlamat} invalid={!!err.pAlamat} onChange={set("pAlamat")} placeholder="Jalan, nomor, kelurahan, kecamatan" />}</Field>
+              <AlamatLengkap kota={f.pKota} kec={f.pKec} kel={f.pKel} kodepos={f.pPos} jalan={f.pAlamat} onChange={setAlamat("p")} err={{ kec: err.pKec, kel: err.pKel, jalan: err.pAlamat }} labelJalan="Alamat pengirim (jalan)" />
+              {jemput && (
+                <div className="space-y-2 rounded-2xl border border-line bg-surface2 p-4">
+                  <p className="flex items-center gap-2 text-sm font-bold"><MapPin className="size-4 text-accent" aria-hidden />Tandai titik jemput di peta <span className="text-danger">*</span></p>
+                  <MapPickerLoader kotaId={f.pKota} value={f.pin} hub={hubAsal} onChange={(v) => setF((x) => ({ ...x, pin: v }))} />
+                  <p className={cn("text-xs", err.pin || diLuarRadius ? "font-semibold text-danger" : "text-muted")} role={err.pin ? "alert" : undefined}>
+                    {err.pin ?? (diLuarRadius ? `Titik berjarak ${jarakPin.toFixed(1)} km dari ${hubAsal.nama}, melebihi batas ${hubAsal.radiusKm} km. Pilih Drop-off.` : f.pin ? `Titik dipilih${jarakPin != null ? `, ${jarakPin.toFixed(1)} km dari ${hubAsal.nama}` : ""}.` : "Klik peta untuk menaruh pin di dalam lingkaran radius jemput.")}
+                  </p>
+                </div>
+              )}
             </>
           )}
         </section>
@@ -213,9 +256,11 @@ export default function TambahOrderModal({ onClose }) {
             <Field label="Nama penerima" required error={err.rNama}>{(p) => <Input {...p} value={f.rNama} invalid={!!err.rNama} onChange={set("rNama")} />}</Field>
             <Field label="Nomor HP" required error={err.rHp}>{(p) => <Input {...p} type="tel" inputMode="tel" value={f.rHp} invalid={!!err.rHp} onChange={set("rHp")} />}</Field>
           </div>
-          <div className="grid gap-4 sm:grid-cols-[1fr_2fr]">
-            <Field label="Kota tujuan" required error={err.rKota}>{(p) => <Select {...p} value={f.rKota} invalid={!!err.rKota} onChange={set("rKota")}>{kotaOpsi}</Select>}</Field>
-            <Field label="Alamat lengkap tujuan" required error={err.rAlamat}>{(p) => <Textarea {...p} value={f.rAlamat} invalid={!!err.rAlamat} onChange={set("rAlamat")} />}</Field>
+          <Field label="Kota tujuan" required error={err.rKota}>{(p) => <Select {...p} value={f.rKota} invalid={!!err.rKota} onChange={(e) => setF((x) => ({ ...x, rKota: e.target.value, rKec: "", rKel: "", rPos: "", rPin: null }))}>{kotaOpsi}</Select>}</Field>
+          <AlamatLengkap kota={f.rKota} kec={f.rKec} kel={f.rKel} kodepos={f.rPos} jalan={f.rAlamat} onChange={setAlamat("r")} err={{ kec: err.rKec, kel: err.rKel, jalan: err.rAlamat }} labelJalan="Alamat tujuan (jalan)" />
+          <div>
+            <p className="mb-2 flex items-center gap-2 text-sm font-bold"><MapPin className="size-4 text-accent" aria-hidden />Titik tujuan di peta (opsional)</p>
+            <MapPickerLoader kotaId={f.rKota} value={f.rPin} onChange={(v) => setF((x) => ({ ...x, rPin: v }))} />
           </div>
         </section>
 
@@ -226,7 +271,8 @@ export default function TambahOrderModal({ onClose }) {
             <Field label="Berat (kg)" required error={err.berat}>{(p) => <Input {...p} type="number" min="0.1" step="0.1" inputMode="decimal" value={f.berat} invalid={!!err.berat} onChange={set("berat")} />}</Field>
           </div>
           <Field label="Catatan untuk kurir">{(p) => <Input {...p} value={f.catatan} onChange={set("catatan")} placeholder="Opsional" />}</Field>
-          <Field label="Layanan" required>
+          {!f.metode && <p className="rounded-xl bg-surface2 p-3 text-sm text-muted">Pilih cara kirim (Pickup atau Drop-off) dulu untuk melihat layanan dan biaya.</p>}
+          {f.metode && <Field label="Layanan" required>
             {(p) => (
               <Select {...p} value={f.layanan} onChange={set("layanan")}>
                 {Object.values(LAYANAN).map((l) => {
@@ -235,8 +281,8 @@ export default function TambahOrderModal({ onClose }) {
                 })}
               </Select>
             )}
-          </Field>
-          <div>
+          </Field>}
+          {f.metode && <div>
             <p className="mb-2 text-sm font-bold">Packing tambahan</p>
             <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Packing tambahan">
               {packingList.map((pk) => (
@@ -247,35 +293,7 @@ export default function TambahOrderModal({ onClose }) {
                 </label>
               ))}
             </div>
-          </div>
-          <div>
-            <p className="mb-2 text-sm font-bold">Cara paket sampai ke Phelya</p>
-            <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Cara serah paket">
-              <label className={pilihan(!jemput)}>
-                <input type="radio" name="metode" checked={!jemput} onChange={() => setF((x) => ({ ...x, metode: "antar_sendiri" }))} className="mt-1 size-5 accent-[var(--accent)]" />
-                <span><span className="flex items-center gap-2 font-extrabold"><Store className="size-4" aria-hidden />Diantar ke kantor</span><span className="block text-xs text-muted">Paket diterima langsung di kantor. Gratis.</span></span>
-              </label>
-              <label className={cn(pilihan(jemput), !jemputTersedia && "cursor-not-allowed opacity-60 hover:border-line")}>
-                <input type="radio" name="metode" checked={jemput} disabled={!jemputTersedia} onChange={() => setF((x) => ({ ...x, metode: "jemput" }))} className="mt-1 size-5 accent-[var(--accent)]" />
-                <span>
-                  <span className="flex items-center gap-2 font-extrabold"><Truck className="size-4" aria-hidden />Dijemput kurir</span>
-                  <span className="block text-xs text-muted">
-                    {!adalahMember ? "Khusus pelanggan membership." : !jemputBolehBerat ? `Minimal ${aturan?.jemputMinBerat} kg.` : aturan ? `Maks. ${aturan.jemputMaksKm} km dari kantor. ${rupiah(aturan.jemputBiayaDasar)} + ${rupiah(aturan.jemputBiayaPerKm)}/km.` : "Memuat..."}
-                  </span>
-                </span>
-              </label>
-            </div>
-            {jemput && (
-              <div className="mt-4 space-y-4 rounded-2xl border border-line bg-surface2 p-4">
-                <Field label="Alamat jemput" required error={err.jAlamat}>{(p) => <Textarea {...p} value={f.jAlamat} invalid={!!err.jAlamat} onChange={set("jAlamat")} />}</Field>
-                <div>
-                  <p className="mb-2 flex items-center gap-2 text-sm font-bold"><MapPin className="size-4 text-accent" aria-hidden />Tandai titik jemput di peta <span className="text-danger">*</span></p>
-                  <MapPickerLoader kotaId={f.pKota} value={f.pin} onChange={(v) => setF((x) => ({ ...x, pin: v }))} />
-                  <p className={cn("mt-2 text-xs", err.pin ? "font-semibold text-danger" : "text-muted")} role={err.pin ? "alert" : undefined}>{err.pin ?? (f.pin ? `Titik dipilih: ${f.pin[0].toFixed(4)}, ${f.pin[1].toFixed(4)}` : "Klik peta untuk menaruh pin.")}</p>
-                </div>
-              </div>
-            )}
-          </div>
+          </div>}
         </section>
 
         <section className="space-y-3">
@@ -294,7 +312,9 @@ export default function TambahOrderModal({ onClose }) {
 
         <div className="rounded-2xl border border-line bg-surface2 p-4" aria-live="polite">
           <p className="mb-3 text-sm font-extrabold">Rincian biaya {adalahMember ? "(harga member)" : ""}</p>
-          {rincian.ok ? (
+          {!f.metode ? (
+            <p className="text-sm text-muted">Biaya muncul setelah cara kirim dipilih.</p>
+          ) : rincian.ok ? (
             <RincianBiaya ongkir={rincian.ongkir} packing={rincian.packing} packingNama={packingList.find((x) => x.id === f.packing)?.nama} tampilJemput={jemput} jemput={rincian.jemput.biaya} jemputKm={rincian.jemput.jarakKm} diskon={rincian.diskon} total={rincian.total} />
           ) : (
             <p className="text-sm text-muted">{rincian.loading ? "Menghitung..." : rincian.error}</p>

@@ -8,7 +8,7 @@ import { StatusBadge, Pill } from "@/components/ui/badge";
 import Button from "@/components/ui/button";
 import Mascot from "@/components/ui/mascot";
 import { CopyResi } from "@/components/tracking/resi-actions";
-import TrackMapLoader from "@/components/tracking/track-map-loader";
+import { LiveProvider, LivePeta, LiveRute } from "@/components/tracking/live";
 import { useOrders } from "@/components/order-store";
 import { kotaById, LAYANAN } from "@/lib/tariff";
 import { STATUS } from "@/lib/status";
@@ -101,7 +101,7 @@ export default function Ringkasan() {
               <span className="mt-1 flex size-3"><span className="absolute size-3 rounded-full bg-primary animate-pulse-ring" /><span className="size-3 rounded-full bg-primary" /></span>
             </div>
             <div className="mt-4">
-              {aktif ? <TrackMapLoader asal={aktif.pengirim.kota} tujuan={aktif.penerima.kota} status={aktif.status} height={230} /> : <p className="rounded-2xl bg-surface2 p-6 text-center text-sm text-muted">Belum ada paket yang sedang berjalan.</p>}
+              {aktif ? <LiveProvider key={aktif.resi} resi={aktif.resi}><LivePeta asal={aktif.pengirim.kota} tujuan={aktif.penerima.kota} status={aktif.status} height={250} /><LiveRute /></LiveProvider> : <p className="rounded-2xl bg-surface2 p-6 text-center text-sm text-muted">Belum ada paket yang sedang berjalan.</p>}
             </div>
             {aktif && kurir && (
               <div className="mt-3 flex items-center gap-3 rounded-xl bg-surface2 p-3">

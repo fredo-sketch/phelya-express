@@ -9,8 +9,7 @@ import Button from "@/components/ui/button";
 import EmptyState from "@/components/ui/empty-state";
 import { Field, Select } from "@/components/ui/field";
 import { useToast } from "@/components/ui/toast";
-import Timeline from "@/components/tracking/timeline";
-import TrackMapLoader from "@/components/tracking/track-map-loader";
+import { LiveProvider, LivePeta, LiveRute, LiveRiwayat } from "@/components/tracking/live";
 import { useOrders } from "@/components/order-store";
 import { LAYANAN, kotaById } from "@/lib/tariff";
 import { NEXT_ACTION } from "@/lib/status";
@@ -90,6 +89,7 @@ export default function DetailTugas({ params }) {
   }
 
   return (
+    <LiveProvider key={o.resi} resi={o.resi}>
     <div className="mx-auto max-w-2xl space-y-5">
       <Link href="/kurir" className="inline-flex items-center gap-2 text-sm font-bold text-primary"><ArrowLeft className="size-4" aria-hidden />Kembali ke tugas</Link>
 
@@ -114,7 +114,7 @@ export default function DetailTugas({ params }) {
         <a href={`tel:${o.penerima.hp}`} className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-soft font-bold"><Phone className="size-4" aria-hidden />Telepon penerima</a>
       </Card>
 
-      <Card className="p-5"><TrackMapLoader asal={o.pengirim.kota} tujuan={o.penerima.kota} status={o.status} height={220} /></Card>
+      <Card className="p-5"><LivePeta asal={o.pengirim.kota} tujuan={o.penerima.kota} status={o.status} height={240} /><LiveRute /></Card>
 
       {aksi && (
         <Card className="space-y-4 p-5">
@@ -162,8 +162,9 @@ export default function DetailTugas({ params }) {
 
       <Card className="p-5">
         <h2 className="mb-5 text-lg font-black">Riwayat Status</h2>
-        <Timeline events={o.timeline} status={o.status} />
+        <LiveRiwayat awal={o.timeline} status={o.status} />
       </Card>
     </div>
+    </LiveProvider>
   );
 }
